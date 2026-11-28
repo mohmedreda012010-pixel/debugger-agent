@@ -5,7 +5,10 @@ import json
 import re
 from zoneinfo import ZoneInfo
 
-TZ = ZoneInfo("Africa/Cairo")
+try:
+    TZ = ZoneInfo("Africa/Cairo")
+except Exception:  # أجهزة بدون قاعدة المناطق الزمنية (مثل Termux بدون tzdata)
+    TZ = dt.timezone(dt.timedelta(hours=2), "Africa/Cairo")
 
 SHIFT_NAMES = {"day": "شفت النهار", "night": "شفت الليل"}
 KIND_NAMES = {
