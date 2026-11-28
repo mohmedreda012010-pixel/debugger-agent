@@ -14,6 +14,7 @@ from .. import db
 from ..security import decrypt, encrypt
 from ..util import AppError, WORKER_ENTRY_NAMES, balance_label, money, normalize_ar, parse_date, to_cents, to_qty, today
 from . import audit
+from .ledger import Replay
 
 CASH_TYPES = {"advance": "advance", "payment": "salary"}
 DAY_TYPES = ("attendance", "absence", "leave", "unpaid_leave")
@@ -116,14 +117,20 @@ def add_entry(data: dict, source: str = "ui", client_uuid: str | None = None) ->
     from . import ledger
 
     client_uuid = client_uuid or data.get("client_uuid")
-    if client_uuid:
-        ex = db.row("SELECT id FROM worker_entries WHERE client_uuid=?", (client_uuid,))
-        if ex:
-            return {"entry": get_entry(ex["id"]), "idempotent_replay": True}
+    try:
+        return _add_entry(data, source, client_uuid)
+    except Replay as r:
+        return {"entry": get_entry(r.id), "idempotent_replay": True}
+
+
+def _add_entry(data: dict, source: str, client_uuid: str | None) -> dict:
+    from . import ledger
+
     etype = data.get("type")
     if etype not in WORKER_ENTRY_NAMES:
         raise AppError("نوع القيد غير معروف")
     with db.tx() as c:
+        ledger.check_replay(c, "worker_entries", client_uuid)
         w = require_worker(c, data.get("worker"))
         if not w["active"]:
             raise AppError(f"العامل {w['name']} غير نشط")

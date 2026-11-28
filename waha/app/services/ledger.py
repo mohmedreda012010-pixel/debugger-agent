@@ -445,13 +445,30 @@ def _insert_items_and_stock(conn, txn_id: int, v: dict, source: str) -> None:
 
 def create_transaction(data: dict, source: str = "ui", client_uuid: str | None = None, internal: bool = False) -> dict:
     client_uuid = client_uuid or data.get("client_uuid")
+    try:
+        return _create_transaction(data, source, client_uuid, internal)
+    except Replay as r:  # منع التكرار: نفس الطلب وصل مرتين (إعادة إرسال / مزامنة متزامنة)
+        t = get_transaction(r.id)
+        t["idempotent_replay"] = True
+        return t
+
+
+class Replay(Exception):
+    def __init__(self, id_: int):
+        self.id = id_
+
+
+def check_replay(conn, table: str, client_uuid: str | None) -> None:
+    """يُستدعى داخل قفل الكتابة حتى لا يمر طلبان متزامنان بنفس المعرّف."""
     if client_uuid:
-        existing = db.row("SELECT id FROM transactions WHERE client_uuid=?", (client_uuid,))
-        if existing:  # منع التكرار: نفس الطلب وصل مرتين (إعادة إرسال / مزامنة)
-            t = get_transaction(existing["id"])
-            t["idempotent_replay"] = True
-            return t
+        r = conn.execute(f"SELECT id FROM {table} WHERE client_uuid=?", (client_uuid,)).fetchone()
+        if r:
+            raise Replay(r[0])
+
+
+def _create_transaction(data: dict, source: str, client_uuid: str | None, internal: bool) -> dict:
     with db.tx() as c:
+        check_replay(c, "transactions", client_uuid)
         v = validate(c, data, internal=internal)
         shift = get_or_create_shift(c, v["shift_date"], v["shift_type"])
         if shift["status"] == "closed":

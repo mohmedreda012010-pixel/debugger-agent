@@ -4,6 +4,7 @@ from __future__ import annotations
 from .. import db
 from ..util import AppError, money, normalize_ar, parse_date, to_cents, to_qty, today
 from . import audit
+from .ledger import Replay, check_replay
 
 MOVE_NAMES = {"in": "إضافة", "issue": "صرف", "transfer": "تحويل", "adjust": "تسوية جرد", "sale": "بيع"}
 
@@ -186,18 +187,22 @@ def reactivate_movement_conn(conn, move_id: int) -> None:
 
 def stock_operation(data: dict, source: str = "ui", client_uuid: str | None = None) -> dict:
     """عملية مخزن واحدة: add (إضافة بدون نقدية) / issue (صرف لقسم) / transfer (تحويل) / sale (بيع)."""
-    from .ledger import get_or_create_shift, normalize_shift_type, resolve_department, resolve_location, current_shift
-
     client_uuid = client_uuid or data.get("client_uuid")
-    if client_uuid:
-        ex = db.row("SELECT id FROM stock_movements WHERE client_uuid=?", (client_uuid,))
-        if ex:
-            return {"movement": get_movement(ex["id"]), "idempotent_replay": True}
+    try:
+        return _stock_operation(data, source, client_uuid)
+    except Replay as r:
+        return {"movement": get_movement(r.id), "idempotent_replay": True}
+
+
+def _stock_operation(data: dict, source: str, client_uuid: str | None) -> dict:
+    from .ledger import current_shift, get_or_create_shift, normalize_shift_type, resolve_department, resolve_location
+
     op = data.get("operation")
     type_map = {"add": "in", "in": "in", "issue": "issue", "transfer": "transfer", "sale": "sale"}
     if op not in type_map:
         raise AppError("نوع عملية المخزن غير معروف (إضافة / صرف / تحويل)")
     with db.tx() as c:
+        check_replay(c, "stock_movements", client_uuid)
         item = find_item(c, data.get("item"))
         if not item:
             if op == "add" and data.get("create_if_missing"):

@@ -197,3 +197,16 @@ def test_reports_endpoints_and_exports(client):
     assert any(a["type"] == "low_stock" for a in d["alerts"])
     assert client.get("/api/search", params={"q": "لحمة"}).json()["results"]
     assert client.get("/").status_code == 200
+
+
+def test_concurrent_sync_same_uuid_never_duplicates(client):
+    import threading
+    from app.services import ledger
+    payload = {"department": "bathroom", "kind": "revenue", "total": 300, "shift_date": D, "shift_type": "day"}
+    out = []
+    def go():
+        out.append(ledger.create_transaction(dict(payload), source="sync", client_uuid="same-uuid"))
+    ts = [threading.Thread(target=go) for _ in range(8)]
+    [t.start() for t in ts]; [t.join() for t in ts]
+    assert len(out) == 8 and len({t["id"] for t in out}) == 1
+    assert db.scalar("SELECT COUNT(*) FROM transactions") == 1
