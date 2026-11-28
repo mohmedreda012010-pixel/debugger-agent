@@ -19,7 +19,6 @@ fi
 
 echo "== 3/5 تثبيت مكتبات التطبيق (قد يأخذ 10 إلى 20 دقيقة أول مرة) =="
 export ANDROID_API_LEVEL="$(getprop ro.build.version.sdk)"
-pip install --upgrade pip
 pip install -r termux/requirements-termux.txt
 
 echo "== 4/5 الإعدادات =="
