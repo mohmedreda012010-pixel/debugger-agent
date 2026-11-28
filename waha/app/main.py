@@ -19,19 +19,8 @@ STATIC = Path(__file__).resolve().parent.parent / "static"
 
 
 
-def _load_env_file() -> None:
-    env = Path(__file__).resolve().parent.parent / ".env"
-    if env.exists():
-        for line in env.read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            if line and not line.startswith("#") and "=" in line:
-                k, v = line.split("=", 1)
-                os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
-
-
 @asynccontextmanager
 async def lifespan(_app):
-    _load_env_file()
     db.init_db()
     if os.environ.get("WAHA_DISABLE_BACKUP_SCHEDULER") != "1":
         backup.start_scheduler()
