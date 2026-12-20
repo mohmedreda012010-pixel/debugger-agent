@@ -35,5 +35,5 @@ include = ["common*", "harness*", "debugger_agent*"]
 common = ["chat_template_json.jinja", "hint_golden.json"]
 
 [tool.pytest.ini_options]
-testpaths = ["common", "harness", "debugger_agent", "inference_server"]
+testpaths = ["common", "harness", "debugger_agent", "inference_server", "short_video_script"]
 python_files = ["test_*.py"]
