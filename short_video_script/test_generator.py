@@ -3,25 +3,32 @@ import json
 import pytest
 
 from short_video_script.generator import (
-    CTA_SECONDS,
-    HOOK_SECONDS,
+    CONTENT_TYPES,
+    HASHTAGS_MAX,
+    HASHTAGS_MIN,
     MAX_SECONDS,
     MIN_SECONDS,
     ON_SCREEN_MAX_WORDS,
+    PLACEHOLDER_NOTE,
     PLATFORMS,
+    RELIGIOUS_NOTE,
+    TEMPLATES,
     generate,
     main,
+    word_target,
 )
 
-TOPIC = "الإنتاجية في رمضان"
+TOPIC = "النوم"
 
 
-@pytest.mark.parametrize("platform", PLATFORMS)
-@pytest.mark.parametrize("dialect", ["egyptian", "msa"])
+def test_all_five_approved_types_exist():
+    assert set(CONTENT_TYPES) == {"educational", "religious", "marketing", "stories", "comedy"}
+
+
+@pytest.mark.parametrize("content_type", CONTENT_TYPES)
 @pytest.mark.parametrize("seconds", [MIN_SECONDS, 15, 30, 45, 60, 90, MAX_SECONDS])
-def test_timeline_covers_whole_video_without_gaps(platform, dialect, seconds):
-    script = generate(TOPIC, platform, seconds, dialect)
-    scenes = script.scenes
+def test_timeline_covers_whole_video_without_gaps(content_type, seconds):
+    scenes = generate(TOPIC, content_type, seconds).scenes
     assert scenes[0].start == 0
     assert scenes[-1].end == seconds
     for prev, nxt in zip(scenes, scenes[1:]):
@@ -29,103 +36,135 @@ def test_timeline_covers_whole_video_without_gaps(platform, dialect, seconds):
     assert all(s.seconds > 0 for s in scenes)
 
 
-def test_structure_is_hook_then_body_then_cta():
-    script = generate(TOPIC, seconds=30)
-    roles = [s.role for s in script.scenes]
-    assert roles[0] == "hook" and roles[-1] == "cta"
-    assert set(roles[1:-1]) == {"body"} and len(roles) >= 3
-    assert script.hook.seconds == HOOK_SECONDS
-    assert script.cta.seconds == CTA_SECONDS
+@pytest.mark.parametrize("content_type", CONTENT_TYPES)
+@pytest.mark.parametrize("seconds", [15, 30, 60, 90])
+def test_hook_keeps_its_fixed_length(content_type, seconds):
+    script = generate(TOPIC, content_type, seconds)
+    assert script.hook.seconds == TEMPLATES[content_type].sections[0].end
+    assert script.hook.seconds <= 3
 
 
-def test_every_scene_has_voiceover_screen_text_and_visual():
-    for s in generate(TOPIC, seconds=60).scenes:
-        assert s.voiceover and s.on_screen and s.visual
+@pytest.mark.parametrize("content_type", CONTENT_TYPES)
+def test_default_length_is_the_templates(content_type):
+    assert generate(TOPIC, content_type).seconds == TEMPLATES[content_type].base_seconds
 
 
-def test_on_screen_text_stays_short():
-    long_point = "نقطة طويلة جداً فيها كلام كتير مش هيلحق يتقرا على الشاشة أبداً"
-    script = generate(TOPIC, seconds=30, points=[long_point])
-    for s in script.scenes:
-        words = s.on_screen.rstrip("…").split()
-        assert len(words) <= ON_SCREEN_MAX_WORDS
-    assert script.scenes[1].on_screen.endswith("…")
+def test_default_lengths_match_approved_templates():
+    base = {k: t.base_seconds for k, t in TEMPLATES.items()}
+    assert base == {"educational": 60, "religious": 60, "marketing": 30, "stories": 60, "comedy": 30}
 
 
-def test_topic_appears_in_hook_and_cta():
-    script = generate(TOPIC, platform="shorts", seconds=30)
-    assert TOPIC in script.hook.voiceover
-    assert TOPIC in script.cta.voiceover
+@pytest.mark.parametrize("content_type", CONTENT_TYPES)
+def test_sections_follow_template_order(content_type):
+    t = TEMPLATES[content_type]
+    labels = list(dict.fromkeys(s.label for s in generate(TOPIC, content_type).scenes))
+    assert labels == [s.label for s in t.sections]
+    assert "CTA" in labels[-1]
 
 
-def test_egyptian_is_default_dialect():
-    script = generate(TOPIC)
-    assert script.dialect == "egyptian"
-    assert "تابعني عشان" in script.cta.voiceover
+@pytest.mark.parametrize("content_type", CONTENT_TYPES)
+def test_three_hook_choices_and_pick(content_type):
+    script = generate(TOPIC, content_type)
+    assert len(script.hooks) == 3 and len(set(script.hooks)) == 3
+    for i in (1, 2, 3):
+        assert generate(TOPIC, content_type, hook=i).hook.voiceover == script.hooks[i - 1]
 
 
-def test_msa_uses_its_own_wording():
-    script = generate(TOPIC, dialect="msa")
-    text = " ".join(s.voiceover for s in script.scenes)
-    assert "عشان" not in text and "حاجة" not in text
+@pytest.mark.parametrize("content_type", CONTENT_TYPES)
+@pytest.mark.parametrize("platform", PLATFORMS)
+def test_caption_and_5_to_8_hashtags(content_type, platform):
+    script = generate(TOPIC, content_type, platform=platform)
+    assert script.caption
+    assert HASHTAGS_MIN <= len(script.hashtags) <= HASHTAGS_MAX
+    assert all(h.startswith("#") and " " not in h for h in script.hashtags)
+    assert len(set(script.hashtags)) == len(script.hashtags)
 
 
-def test_cta_matches_platform():
-    assert "تابعني" in generate(TOPIC, "tiktok").cta.voiceover
-    assert "احفظ" in generate(TOPIC, "reels").cta.voiceover
-    assert "اشترك" in generate(TOPIC, "shorts").cta.voiceover
+def test_topic_hashtag_joins_words():
+    assert "#شرب_المية" in generate("شرب المية").hashtags
 
 
-def test_points_become_one_scene_each_in_order():
-    points = ["اشرب كوباية أول ما تصحى", "خلي معاك إزازة", "حط منبّه كل ساعتين"]
-    script = generate("شرب المية", seconds=30, points=points)
-    body = script.scenes[1:-1]
-    assert len(body) == len(points)
-    for scene, point in zip(body, points):
-        assert point in scene.voiceover
-    assert body[0].voiceover.startswith("أول حاجة")
+@pytest.mark.parametrize("content_type", CONTENT_TYPES)
+def test_every_scene_is_complete_and_screen_text_short(content_type):
+    for s in generate(TOPIC, content_type, points=["نقطة طويلة جداً فيها كلام كتير مش هيلحق يتقرا"]).scenes:
+        assert s.voiceover and s.on_screen and s.shot
+        assert len(s.on_screen.rstrip("…").split()) <= ON_SCREEN_MAX_WORDS
 
 
-def test_longer_videos_get_more_scenes():
-    counts = [len(generate(TOPIC, seconds=s).scenes) for s in (15, 30, 60)]
-    assert counts == sorted(counts) and counts[0] < counts[-1]
+def test_religious_has_verify_note_and_never_invents_scripture():
+    script = generate("الدعاء", "religious")
+    assert RELIGIOUS_NOTE in script.notes
+    text_scene = next(s for s in script.scenes if s.label == "النص")
+    assert text_scene.voiceover.startswith("[")  # a placeholder, not a made-up verse
+    assert "﴿" not in script.to_text().replace(RELIGIOUS_NOTE, "")
+
+
+def test_religious_point_is_kept_word_for_word():
+    verse = "﴿فَإِنِّي قَرِيبٌ﴾ — سورة البقرة - آية ١٨٦"
+    script = generate("الدعاء", "religious", points=[verse])
+    text_scene = next(s for s in script.scenes if s.label == "النص")
+    assert text_scene.voiceover == verse
+    assert RELIGIOUS_NOTE in script.notes
+
+
+@pytest.mark.parametrize("content_type", [c for c in CONTENT_TYPES if c != "religious"])
+def test_only_religious_gets_the_verify_note(content_type):
+    assert RELIGIOUS_NOTE not in generate(TOPIC, content_type).notes
+
+
+def test_placeholders_get_a_fill_in_note():
+    assert PLACEHOLDER_NOTE in generate(TOPIC, "marketing").notes
+    assert PLACEHOLDER_NOTE not in generate(TOPIC, "educational").notes
+
+
+def test_educational_points_become_numbered_scenes():
+    points = ["الموبايل قبل النوم", "الكافيين بعد العصر", "ميعاد نوم ثابت"]
+    script = generate(TOPIC, "educational", points=points)
+    body = [s for s in script.scenes if s.label == "الشرح"]
+    assert [s.voiceover for s in body] == [
+        "أول حاجة: الموبايل قبل النوم",
+        "تاني حاجة: الكافيين بعد العصر",
+        "تالت حاجة: ميعاد نوم ثابت",
+    ]
+    assert "3 حاجات" in script.caption
+
+
+def test_marketing_points_describe_the_product():
+    script = generate("شنطة لابتوب", "marketing", points=["ضد المية", "مبطّنة"])
+    body = [s.voiceover for s in script.scenes if s.label == "الحل"]
+    assert body == ["عشان كده شنطة لابتوب: ضد المية", "وكمان: مبطّنة"]
+
+
+def test_count_in_hook_and_caption_follows_points():
+    script = generate(TOPIC, "educational", points=["أ", "ب", "ت", "ث"], hook=2)
+    assert script.hook.voiceover.startswith("4 حاجات")
+    assert script.caption.startswith("4 حاجات")
+
+
+def test_word_target_matches_templates():
+    assert word_target(30) == (75, 86)
+    assert word_target(60) == (150, 171)
+
+
+def test_long_line_gets_a_pace_note():
+    script = generate(TOPIC, "educational", seconds=15, points=[" ".join(["كلمة"] * 40)])
+    assert any("قصّره" in n for n in script.notes)
 
 
 def test_same_input_gives_same_script():
     assert generate(TOPIC).to_dict() == generate(TOPIC).to_dict()
 
 
-def test_count_hook_matches_scene_count():
-    # Find whichever topic picks the "{n} حاجات" hook and check the number in it.
-    for i in range(200):
-        script = generate(f"موضوع {i}", seconds=30)
-        if "حاجات" in script.hook.voiceover:
-            assert script.hook.voiceover.startswith(f"{len(script.scenes) - 2} ")
-            break
-    else:
-        pytest.fail("no topic picked the count hook")
-
-
-def test_short_video_never_uses_count_hook():
-    for i in range(50):
-        assert "حاجات" not in generate(f"موضوع {i}", seconds=MIN_SECONDS).hook.voiceover
-
-
-def test_long_voiceover_gets_a_pace_warning():
-    long_point = " ".join(["كلمة"] * 40)
-    script = generate(TOPIC, seconds=15, points=[long_point])
-    assert any("قصّره" in w for w in script.warnings)
-
-
 @pytest.mark.parametrize(
     "kwargs",
     [
         {"topic": "   "},
+        {"topic": TOPIC, "content_type": "news"},
         {"topic": TOPIC, "platform": "snapchat"},
-        {"topic": TOPIC, "dialect": "gulf"},
         {"topic": TOPIC, "seconds": MIN_SECONDS - 1},
         {"topic": TOPIC, "seconds": MAX_SECONDS + 1},
-        {"topic": TOPIC, "seconds": 10, "points": ["أ", "ب", "ت", "ث", "ج", "ح"]},
+        {"topic": TOPIC, "hook": 4},
+        {"topic": TOPIC, "seconds": 10, "points": [str(i) for i in range(10)]},
     ],
 )
 def test_bad_input_raises(kwargs):
@@ -133,22 +172,30 @@ def test_bad_input_raises(kwargs):
         generate(**kwargs)
 
 
-def test_markdown_lists_every_scene():
-    script = generate(TOPIC, seconds=30)
-    md = script.to_markdown()
-    assert md.startswith(f"# اسكربت: {TOPIC}")
-    assert md.count("## ") == len(script.scenes)
-    assert "الخطّاف (Hook)" in md and "دعوة للتفاعل (CTA)" in md
+def test_text_output_follows_approved_format():
+    script = generate(TOPIC, "religious")
+    text = script.to_text()
+    lines = text.splitlines()
+    assert lines[0] == f"العنوان: {TOPIC}"
+    assert lines[1].startswith("النوع: ديني   المدة: 60 ثانية")
+    assert "اختيارات الهوك:" in text
+    assert any(line.startswith("[الهوك 0-3 ث]") for line in lines)
+    assert any(line.startswith("[CTA ") for line in lines)
+    assert sum("الكلام:" in line for line in lines) == len(script.scenes)
+    assert "الكابشن:" in text and "الهاشتاجات:" in text
+    assert RELIGIOUS_NOTE in text
 
 
 def test_cli_json(capsys):
-    assert main([TOPIC, "--platform", "reels", "--seconds", "20", "--point", "نقطة", "--json"]) == 0
+    args = [TOPIC, "--type", "marketing", "--seconds", "30", "--point", "ميزة", "--hook", "2", "--json"]
+    assert main(args) == 0
     data = json.loads(capsys.readouterr().out)
-    assert data["platform"] == "reels" and data["seconds"] == 20
-    assert len(data["scenes"]) == 3
+    assert data["content_type"] == "marketing" and data["seconds"] == 30
+    assert len(data["hooks"]) == 3 and data["scenes"][0]["voiceover"] == data["hooks"][1]
+    assert HASHTAGS_MIN <= len(data["hashtags"]) <= HASHTAGS_MAX
 
 
-def test_cli_rejects_bad_seconds(capsys):
+def test_cli_rejects_bad_seconds():
     with pytest.raises(SystemExit) as e:
         main([TOPIC, "--seconds", "5"])
     assert e.value.code == 2
